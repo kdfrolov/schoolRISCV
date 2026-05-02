@@ -83,10 +83,14 @@ IVARG += -I ../
 IVARG += -I ../../../src
 IVARG += -I ../../../src/crypto
 IVARG += -I ../../../testbench
+IVARG += -I ../../../../../rtl/cores/schoolRISCV/src
+
 IVARG += -s $(TOPMODULE)
-IVARG += ../../../src/*.v
+OLD_SRC = $$(find ../../../src -maxdepth 1 -name '*.v' ! -name 'sm_top.v' | sort)
 IVARG += ../../../src/crypto/riscv_*.v
 IVARG += ../../../testbench/*.v
+IVARG += ../../../../../rtl/lab_top.v
+IVARG += ../../../../../rtl/cores/schoolRISCV/src/*.v
 
 # make icarus - run compilation using Icarus Verilog simulator
 #    rm -rf sim; mkdir sim; - recreate simulation folder
@@ -106,7 +110,7 @@ icarus: program.hex
 	rm -rf sim
 	mkdir sim
 	cp *.hex sim
-	cd sim && iverilog $(IVARG)
+	cd sim && iverilog $(IVARG) $(OLD_SRC)
 	cd sim && vvp -n -la.lst a.out 
 
 # make gtkwave - open Icarus Verilog simulation dump using gtkwave

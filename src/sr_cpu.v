@@ -1,46 +1,57 @@
 /*
- * schoolRISCV - small RISC-V CPU 
+ * schoolRISCV - small RISC-V CPU
  *
- * originally based on Sarah L. Harris MIPS CPU 
+ * originally based on Sarah L. Harris MIPS CPU
  *                   & schoolMIPS project
- * 
- * Copyright(c) 2017-2020 Stanislav Zhelnio 
- *                        Aleksandr Romanov 
- */ 
+ */
 
 `include "sr_cpu.vh"
 
 module sr_cpu
 (
-    input           clk,        // clock
-    input           rst_n,      // reset
-    input   [ 4:0]  regAddr,    // debug access reg address
-    output  [31:0]  regData,    // debug access reg data
-    output  [31:0]  imAddr,     // instruction memory address
-    input   [31:0]  imData,     // instruction memory data
+    input           clk,
+    input           rst_n,
 
-    // Data Memory
+    input   [ 4:0]  regAddr,
+    output  [31:0]  regData,
+
+    // Instruction memory / IOb-like read interface
+    output  [31:0]  imAddr,
+    output          imValid,
+    input           imReady,
+    input           imRvalid,
+    input   [31:0]  imData,
+
+    // Data memory / IOb-like interface
     output  [31:0]  dmAddr,
     output  [31:0]  dmDataW,
-    output          dmWe,
-    output          op_byte,
-    output          op_half,
-    output          op_word,
-    output          dmSign,
+    output  [ 3:0]  dmWstrb,
+    output          dmValid,
+    input           dmReady,
+    input           dmRvalid,
     input   [31:0]  dmDataR
 );
-    //control wires
-    wire        aluZero;
-    wire        regWrite;
-    wire        aluSrc;
-    wire [ 1:0] pcSrc1;
-    wire        pcSrc2;
-    wire        aluSrc1;
-    wire [ 1:0] aluSrc2;
-    wire [ 2:0] wdSrc;
-    wire [ 3:0] aluControl;
 
-    //instruction decode wires
+    // ============================================================
+    // Fetch state
+    // ============================================================
+    reg  [31:0] pc;
+    reg  [31:0] instr_reg;
+    reg         instr_valid;
+    reg         im_pending;
+    reg         load_pending;
+
+    wire [31:0] instr = instr_valid ? instr_reg : 32'b0;
+
+    assign imAddr  = pc;
+    assign imValid = ~instr_valid & ~im_pending;
+
+    wire im_fire = imValid & imReady;
+    wire im_take = imRvalid & (im_pending | im_fire);
+
+    // ============================================================
+    // Decode
+    // ============================================================
     wire [ 6:0] cmdOp;
     wire [ 4:0] rd;
     wire [ 2:0] cmdF3;
@@ -53,126 +64,94 @@ module sr_cpu
     wire [31:0] immS;
     wire [31:0] immJ;
 
-    // crypto module
-    wire [31:0] cryResult;
-
-    // Program Counter
-    wire [31:0] pc;
-    wire [31:0] pcPlus4     = pc + 4;
-
-    reg  [31:0] pcSrc1In;
-    wire [31:0] pcSrc2In    = pcSrc2 ? rd1 : pc;
-    wire [31:0] pcNext      = pcSrc1In + pcSrc2In;
-    wire        pc_hold;
-    wire        pc_we = ~pc_hold;
-
-    always @(*) begin
-        case ( pcSrc1 )
-            `PC_SRC1_4      : pcSrc1In  = 32'h00000004;
-            `PC_SRC1_IMMB   : pcSrc1In  = immB;
-            `PC_SRC1_IMMJ   : pcSrc1In  = immJ;
-            `PC_SRC1_IMMI   : pcSrc1In  = immI;
-            default         : pcSrc1In  = 32'h00000004;
-        endcase
-    end
-
-    sm_register_we r_pc(clk, rst_n, pc_we, pcNext, pc);
-
-
-    //program memory access
-    assign imAddr = pc >> 2;
-    wire [31:0] instr = imData;
-
-
-    // Instruction Decode
     sr_decode id (
-        .instr      ( instr        ),
-        .cmdOp      ( cmdOp        ),
-        .rd         ( rd           ),
-        .cmdF3      ( cmdF3        ),
-        .rs1        ( rs1          ),
-        .rs2        ( rs2          ),
-        .cmdF7      ( cmdF7        ),
-        .immI       ( immI         ),
-        .immB       ( immB         ),
-        .immU       ( immU         ),
-        .immS       ( immS         ),
-        .immJ       ( immJ         )
+        .instr      ( instr   ),
+        .cmdOp      ( cmdOp   ),
+        .rd         ( rd      ),
+        .cmdF3      ( cmdF3   ),
+        .rs1        ( rs1     ),
+        .rs2        ( rs2     ),
+        .cmdF7      ( cmdF7   ),
+        .immI       ( immI    ),
+        .immB       ( immB    ),
+        .immU       ( immU    ),
+        .immS       ( immS    ),
+        .immJ       ( immJ    )
     );
 
-
-    //register file
+    // ============================================================
+    // Register file
+    // ============================================================
     wire [31:0] rd0;
     wire [31:0] rd1;
     wire [31:0] rd2;
     reg  [31:0] wd3;
 
-    always @(*) begin
-        case (wdSrc)
-            `WD_SRC_ALU   : wd3 = aluResult;
-            `WD_SRC_MEM   : wd3 = dmDataR;
-            `WD_SRC_IMMU  : wd3 = immU;
-            `WD_SRC_PC4   : wd3 = pcPlus4;
-            `WD_SRC_CRYPT : wd3 = cryResult;
-            default       : wd3 = aluResult;
-        endcase
-    end
+    wire        regWrite_ctrl;
+    wire        regWrite_rf;
 
     sm_register_file rf (
-        .clk        ( clk          ),
-        .a0         ( regAddr      ),
-        .a1         ( rs1          ),
-        .a2         ( rs2          ),
-        .a3         ( rd           ),
-        .rd0        ( rd0          ),
-        .rd1        ( rd1          ),
-        .rd2        ( rd2          ),
-        .wd3        ( wd3          ),
-        .we3        ( regWrite     )
+        .clk        ( clk         ),
+        .a0         ( regAddr     ),
+        .a1         ( rs1         ),
+        .a2         ( rs2         ),
+        .a3         ( rd          ),
+        .rd0        ( rd0         ),
+        .rd1        ( rd1         ),
+        .rd2        ( rd2         ),
+        .wd3        ( wd3         ),
+        .we3        ( regWrite_rf )
     );
 
-
-    //debug register access
     assign regData = (regAddr != 0) ? rd0 : pc;
 
-
+    // ============================================================
     // ALU
+    // ============================================================
+    wire        aluZero;
+    wire        aluSrc1;
+    wire [ 1:0] aluSrc2;
+    wire [ 3:0] aluControl;
+
     wire [31:0] aluSrc1In = aluSrc1 ? pc : rd1;
     reg  [31:0] aluSrc2In;
     wire [31:0] aluResult;
 
-    always @ (*) begin
+    always @(*) begin
         case (aluSrc2)
-            `ALU_SRC2_RD2   : aluSrc2In = rd2;
-            `ALU_SRC2_IMMI  : aluSrc2In = immI;
-            `ALU_SRC2_IMMS  : aluSrc2In = immS;
-            `ALU_SRC2_IMMU  : aluSrc2In = immU;
-            default         : aluSrc2In = rd2;
+            `ALU_SRC2_RD2  : aluSrc2In = rd2;
+            `ALU_SRC2_IMMI : aluSrc2In = immI;
+            `ALU_SRC2_IMMS : aluSrc2In = immS;
+            `ALU_SRC2_IMMU : aluSrc2In = immU;
+            default        : aluSrc2In = rd2;
         endcase
     end
 
     sr_alu alu (
-        .srcA       ( aluSrc1In    ),
-        .srcB       ( aluSrc2In    ),
-        .oper       ( aluControl   ),
-        .zero       ( aluZero      ),
-        .result     ( aluResult    ) 
+        .srcA       ( aluSrc1In   ),
+        .srcB       ( aluSrc2In   ),
+        .oper       ( aluControl  ),
+        .zero       ( aluZero     ),
+        .result     ( aluResult   )
     );
 
-
-    // crypto
+    // ============================================================
+    // Crypto
+    // ============================================================
     wire [20:0] cryptMode;
+    wire [31:0] cryResult;
+    wire        pc_hold;
 
     riscv_crypto_fu_rv32 crypto_module (
         .g_clk             ( clk           ),
         .g_resetn          ( rst_n         ),
 
-        .valid             ( 1'b1          ),
-        .rs1               ( rd1           ),
-        .rs2               ( rd2           ),
-        .imm               ( instr[31:30]  ), // TODO: modify decoder
+        .valid             ( 1'b1                   ),
+        .rs1               ( rd1                    ),
+        .rs2               ( rd2                    ),
+        .imm               ( {2'b00, instr[31:30]}  ),
 
-        .op_lut4lo         ( cryptMode[ 0] ), // TODO: remove unused modes
+        .op_lut4lo         ( cryptMode[ 0] ),
         .op_lut4hi         ( cryptMode[ 1] ),
         .op_lut4           ( cryptMode[ 2] ),
         .op_saes32_encs    ( cryptMode[ 3] ),
@@ -197,43 +176,213 @@ module sr_cpu
         .rd                ( cryResult     )
     );
 
+    // ============================================================
+    // Control
+    // ============================================================
+    wire [ 1:0] pcSrc1;
+    wire        pcSrc2;
+    wire [ 2:0] wdSrc;
+    wire        dmWe;
+    wire        dmSign;
+    wire        op_byte;
+    wire        op_half;
+    wire        op_word;
 
-    // control unit
-    sr_control sr_control (
-        .clk        ( clk        ),
-        .rst_n      ( rst_n      ),
+    sr_control control_unit (
+        .clk        ( clk           ),
+        .rst_n      ( rst_n         ),
 
-        .cmdOp      ( cmdOp      ),
-        .cmdF3      ( cmdF3      ),
-        .cmdF7      ( cmdF7      ),
-        .cmdF5_rs2  ( rs2        ),
-        .aluZero    ( aluZero    ),
+        .cmdOp      ( cmdOp         ),
+        .cmdF3      ( cmdF3         ),
+        .cmdF7      ( cmdF7         ),
+        .cmdF5_rs2  ( rs2           ),
+        .aluZero    ( aluZero       ),
 
-        .regWrite   ( regWrite   ),
-        .hold       ( pc_hold    ),
+        .hold       ( pc_hold       ),
+        .regWrite   ( regWrite_ctrl ),
 
-        .aluControl ( aluControl ),
-        .aluSrc1    ( aluSrc1    ),
-        .aluSrc2    ( aluSrc2    ),
-        .pcSrc1     ( pcSrc1     ),
-        .pcSrc2     ( pcSrc2     ),
-        .wdSrc      ( wdSrc      ),
+        .aluSrc1    ( aluSrc1       ),
+        .aluSrc2    ( aluSrc2       ),
+        .aluControl ( aluControl    ),
+        .pcSrc1     ( pcSrc1        ),
+        .pcSrc2     ( pcSrc2        ),
+        .wdSrc      ( wdSrc         ),
 
-        .dmWe       ( dmWe       ),
-        .dmSign     ( dmSign     ),
-        .dmOpByte   ( op_byte    ),
-        .dmOpHalf   ( op_half    ),
-        .dmOpWord   ( op_word    ),
+        .dmWe       ( dmWe          ),
+        .dmSign     ( dmSign        ),
+        .dmOpByte   ( op_byte       ),
+        .dmOpHalf   ( op_half       ),
+        .dmOpWord   ( op_word       ),
 
-        .cryptMode ( cryptMode   )
+        .cryptMode  ( cryptMode     )
     );
 
+    // ============================================================
+    // PC next
+    // ============================================================
+    reg  [31:0] pcSrc1In;
+    wire [31:0] pcSrc2In = pcSrc2 ? rd1 : pc;
+    wire        is_jalr  = (pcSrc1 == `PC_SRC1_IMMI) && (pcSrc2 == `PC_SRC2_RD1);
+    wire [31:0] pcTargetRaw = pcSrc1In + pcSrc2In;
+    wire [31:0] pcNext = is_jalr ? {pcTargetRaw[31:1], 1'b0} : pcTargetRaw;
 
-    // Memory
+    always @(*) begin
+        case (pcSrc1)
+            `PC_SRC1_4    : pcSrc1In = 32'h00000004;
+            `PC_SRC1_IMMB : pcSrc1In = immB;
+            `PC_SRC1_IMMJ : pcSrc1In = immJ;
+            `PC_SRC1_IMMI : pcSrc1In = immI;
+            default       : pcSrc1In = 32'h00000004;
+        endcase
+    end
+
+    // ============================================================
+    // Data memory formatting
+    // ============================================================
     assign dmAddr = aluResult;
-    assign dmDataW = rd2;
+
+    wire [1:0] dm_byte_off = dmAddr[1:0];
+
+    reg [31:0] dmDataW_shifted;
+    reg [ 3:0] wstrb_raw;
+
+    always @(*) begin
+        dmDataW_shifted = rd2;
+        wstrb_raw       = 4'b1111;
+
+        if (op_byte) begin
+            case (dm_byte_off)
+                2'b00: begin dmDataW_shifted = {24'b0,            rd2[ 7:0]}; wstrb_raw = 4'b0001; end
+                2'b01: begin dmDataW_shifted = {16'b0, rd2[ 7:0],  8'b0   }; wstrb_raw = 4'b0010; end
+                2'b10: begin dmDataW_shifted = { 8'b0, rd2[ 7:0], 16'b0   }; wstrb_raw = 4'b0100; end
+                2'b11: begin dmDataW_shifted = {       rd2[ 7:0], 24'b0   }; wstrb_raw = 4'b1000; end
+            endcase
+        end else if (op_half) begin
+            case (dm_byte_off[1])
+                1'b0: begin dmDataW_shifted = {16'b0, rd2[15:0]}; wstrb_raw = 4'b0011; end
+                1'b1: begin dmDataW_shifted = {rd2[15:0], 16'b0}; wstrb_raw = 4'b1100; end
+            endcase
+        end else begin
+            dmDataW_shifted = rd2;
+            wstrb_raw       = 4'b1111;
+        end
+    end
+
+    assign dmDataW = dmDataW_shifted;
+
+    wire is_load  = instr_valid && (wdSrc == `WD_SRC_MEM) && ~dmWe;
+    wire is_store = instr_valid && dmWe;
+
+    assign dmWstrb = is_store ? wstrb_raw : 4'b0000;
+    assign dmValid = instr_valid && ((is_load && ~load_pending) || is_store);
+
+    wire dm_fire = dmValid && dmReady;
+
+    // ============================================================
+    // Data memory read extraction / sign extension
+    // ============================================================
+    reg [31:0] dm_extracted;
+    reg [31:0] dm_rdata_ext;
+
+    always @(*) begin
+        dm_extracted = dmDataR;
+
+        if (op_byte) begin
+            case (dm_byte_off)
+                2'b00: dm_extracted = {24'b0, dmDataR[ 7: 0]};
+                2'b01: dm_extracted = {24'b0, dmDataR[15: 8]};
+                2'b10: dm_extracted = {24'b0, dmDataR[23:16]};
+                2'b11: dm_extracted = {24'b0, dmDataR[31:24]};
+            endcase
+        end else if (op_half) begin
+            case (dm_byte_off[1])
+                1'b0: dm_extracted = {16'b0, dmDataR[15: 0]};
+                1'b1: dm_extracted = {16'b0, dmDataR[31:16]};
+            endcase
+        end else begin
+            dm_extracted = dmDataR;
+        end
+    end
+
+    always @(*) begin
+        dm_rdata_ext = dm_extracted;
+
+        if (op_byte) begin
+            dm_rdata_ext = dmSign
+                ? {{24{dm_extracted[7]}},  dm_extracted[7:0]}
+                : dm_extracted;
+        end else if (op_half) begin
+            dm_rdata_ext = dmSign
+                ? {{16{dm_extracted[15]}}, dm_extracted[15:0]}
+                : dm_extracted;
+        end
+    end
+
+    // ============================================================
+    // Writeback / commit
+    // ============================================================
+    wire load_data_now = is_load && dm_fire && dmRvalid;
+    wire load_resp     = load_pending && dmRvalid;
+    wire load_done     = load_data_now || load_resp;
+    wire store_done    = is_store && dm_fire;
+    wire exec_done     = instr_valid && ~is_load && ~is_store && ~pc_hold;
+    wire commit        = exec_done || store_done || load_done;
+
+    always @(*) begin
+        case (wdSrc)
+            `WD_SRC_ALU   : wd3 = aluResult;
+            `WD_SRC_MEM   : wd3 = dm_rdata_ext;
+            `WD_SRC_IMMU  : wd3 = immU;
+            `WD_SRC_PC4   : wd3 = pc + 4;
+            `WD_SRC_CRYPT : wd3 = cryResult;
+            default       : wd3 = aluResult;
+        endcase
+    end
+
+    assign regWrite_rf = commit && regWrite_ctrl;
+
+    // ============================================================
+    // Sequential control
+    // ============================================================
+    always @(posedge clk or negedge rst_n) begin
+        if (~rst_n) begin
+            pc           <= 32'b0;
+            instr_reg    <= 32'b0;
+            instr_valid  <= 1'b0;
+            im_pending   <= 1'b0;
+            load_pending <= 1'b0;
+        end else begin
+            if (im_fire)
+                im_pending <= 1'b1;
+
+            if (im_take)
+                im_pending <= 1'b0;
+
+            if (is_load && dm_fire && ~dmRvalid)
+                load_pending <= 1'b1;
+
+            if (load_resp)
+                load_pending <= 1'b0;
+
+            if (commit) begin
+                pc           <= pcNext;
+                load_pending <= 1'b0;
+
+                if (im_take) begin
+                    instr_reg   <= imData;
+                    instr_valid <= 1'b1;
+                end else begin
+                    instr_valid <= 1'b0;
+                end
+            end else if (im_take) begin
+                instr_reg   <= imData;
+                instr_valid <= 1'b1;
+            end
+        end
+    end
 
 endmodule
+
 
 module sr_alu
 (
@@ -254,7 +403,7 @@ module sr_alu
             `ALU_XOR  : result = srcA ^ srcB;
             `ALU_AND  : result = srcA & srcB;
             `ALU_SLL  : result = srcA << srcB[4:0];
-            `ALU_SRA  : result = srcA >>> srcB[4:0];
+            `ALU_SRA  : result = $signed(srcA) >>> srcB[4:0];
             `ALU_LT   : result = ($signed(srcA) < $signed(srcB)) ? 1 : 0;
         endcase
     end

@@ -13,7 +13,7 @@
 `include "sr_cpu.vh"
 
 `ifndef SIMULATION_CYCLES
-    `define SIMULATION_CYCLES 120
+    `define SIMULATION_CYCLES 500
 `endif
 
 module sm_testbench;
@@ -28,7 +28,7 @@ module sm_testbench;
 
     // ***** DUT start ************************
 
-    sm_top sm_top
+    lab_top lab_top
     (
         .clkIn     ( clk     ),
         .rst_n     ( rst_n   ),
@@ -39,7 +39,7 @@ module sm_testbench;
         .regData   (         )
     );
 
-    defparam sm_top.sm_clk_divider.bypass = 1;
+    defparam lab_top.sm_clk_divider.bypass = 1;
 
     // ***** DUT  end  ************************
 
@@ -48,7 +48,7 @@ module sm_testbench;
     initial $dumpvars;
     genvar k;
     for (k = 0; k < 32; k = k + 1) begin
-        initial $dumpvars(0, sm_top.sm_cpu.rf.rf[k]);
+        initial $dumpvars(0, lab_top.sm_cpu.rf.rf[k]);
     end
 `endif
 
@@ -79,17 +79,17 @@ module sm_testbench;
         reg [31:0] immJ;
 
     begin
-        cmdOp = sm_top.sm_cpu.cmdOp;
-        rd    = sm_top.sm_cpu.rd;
-        cmdF3 = sm_top.sm_cpu.cmdF3;
-        rs1   = sm_top.sm_cpu.rs1;
-        rs2   = sm_top.sm_cpu.rs2;
-        cmdF7 = sm_top.sm_cpu.cmdF7;
-        immI  = sm_top.sm_cpu.immI;
-        immB  = sm_top.sm_cpu.immB;
-        immU  = sm_top.sm_cpu.immU;
-        immS  = sm_top.sm_cpu.immS;
-        immJ  = sm_top.sm_cpu.immJ;
+        cmdOp = lab_top.sm_cpu.cmdOp;
+        rd    = lab_top.sm_cpu.rd;
+        cmdF3 = lab_top.sm_cpu.cmdF3;
+        rs1   = lab_top.sm_cpu.rs1;
+        rs2   = lab_top.sm_cpu.rs2;
+        cmdF7 = lab_top.sm_cpu.cmdF7;
+        immI  = lab_top.sm_cpu.immI;
+        immB  = lab_top.sm_cpu.immB;
+        immU  = lab_top.sm_cpu.immU;
+        immS  = lab_top.sm_cpu.immS;
+        immJ  = lab_top.sm_cpu.immJ;
 
         $write("   ");
         casez( { rs2, cmdF7, cmdF3, cmdOp } )
@@ -215,7 +215,50 @@ module sm_testbench;
     always @ (posedge clk)
     begin
         $write ("%5d  pc = %2h instr = %h   a0 = 0x%8h",
-                  cycle, sm_top.sm_cpu.pc, sm_top.sm_cpu.instr, sm_top.sm_cpu.rf.rf[10]);
+                  cycle, lab_top.sm_cpu.pc, lab_top.sm_cpu.instr, lab_top.sm_cpu.rf.rf[10]);
+        // $display("imV=%b imR=%b imRv=%b imData=%h | ic_be_v=%b ic_be_r=%b ic_be_rv=%b ic_be_addr=%h ic_be_data=%h | instr_valid=%b im_pending=%b",
+        //         lab_top.sm_cpu.imValid,
+        //         lab_top.sm_cpu.imReady,
+        //         lab_top.sm_cpu.imRvalid,
+        //         lab_top.sm_cpu.imData,
+        //         lab_top.ic_be_valid,
+        //         lab_top.ic_be_ready,
+        //         lab_top.ic_be_rvalid,
+        //         lab_top.ic_be_addr,
+        //         lab_top.ic_be_rdata,
+        //         lab_top.sm_cpu.instr_valid,
+        //         lab_top.sm_cpu.im_pending);
+
+        // $display("%4d pc=%08x instr=%08x iv=%b | a0=%08x t0=%08x | wdSrc=%0d isL=%b isS=%b commit=%b lp=%b | dA=%08x dW=%08x dR=%08x wstrb=%04b dV=%b dRdy=%b dRv=%b fire=%b wd3=%08x",
+        //             cycle,
+        //             lab_top.sm_cpu.pc,
+        //             lab_top.sm_cpu.instr,
+        //             lab_top.sm_cpu.instr_valid,
+        //             lab_top.sm_cpu.rf.rf[10],
+        //             lab_top.sm_cpu.rf.rf[5],
+        //             lab_top.sm_cpu.wdSrc,
+        //             lab_top.sm_cpu.is_load,
+        //             lab_top.sm_cpu.is_store,
+        //             lab_top.sm_cpu.commit,
+        //             lab_top.sm_cpu.load_pending,
+        //             lab_top.sm_cpu.dmAddr,
+        //             lab_top.sm_cpu.dmDataW,
+        //             lab_top.sm_cpu.dmDataR,
+        //             lab_top.sm_cpu.dmWstrb,
+        //             lab_top.sm_cpu.dmValid,
+        //             lab_top.sm_cpu.dmReady,
+        //             lab_top.sm_cpu.dmRvalid,
+        //             lab_top.sm_cpu.dm_fire,
+        //             lab_top.sm_cpu.wd3);
+
+        // $display("    D$-BE: v=%b r=%b rv=%b addr=%08x wstrb=%04b wdata=%08x rdata=%08x",
+        //             lab_top.<dcache_or_backend_path>.valid,
+        //             lab_top.<dcache_or_backend_path>.ready,
+        //             lab_top.<dcache_or_backend_path>.rvalid,
+        //             lab_top.<dcache_or_backend_path>.addr,
+        //             lab_top.<dcache_or_backend_path>.wstrb,
+        //             lab_top.<dcache_or_backend_path>.wdata,
+        //             lab_top.<dcache_or_backend_path>.rdata);
 
         disasmInstr();
 
