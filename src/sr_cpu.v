@@ -12,6 +12,8 @@ module sr_cpu
     input           clk,
     input           rst_n,
 
+    input           hold_ext_i,
+
     input   [ 4:0]  regAddr,
     output  [31:0]  regData,
 
@@ -44,7 +46,7 @@ module sr_cpu
     wire [31:0] instr = instr_valid ? instr_reg : 32'b0;
 
     assign imAddr  = pc;
-    assign imValid = ~instr_valid & ~im_pending;
+    assign imValid = ~hold_ext_i & ~instr_valid & ~im_pending;
 
     wire im_fire = imValid & imReady;
     wire im_take = imRvalid & (im_pending | im_fire);
@@ -92,6 +94,7 @@ module sr_cpu
 
     sm_register_file rf (
         .clk        ( clk         ),
+        .rst_n      ( rst_n       ),
         .a0         ( regAddr     ),
         .a1         ( rs1         ),
         .a2         ( rs2         ),
@@ -141,6 +144,9 @@ module sr_cpu
     wire [20:0] cryptMode;
     wire [31:0] cryResult;
     wire        pc_hold;
+    wire        core_hold;
+
+    assign core_hold = pc_hold | hold_ext_i;
 
     riscv_crypto_fu_rv32 crypto_module (
         .g_clk             ( clk           ),
@@ -274,7 +280,7 @@ module sr_cpu
     wire is_store = instr_valid && dmWe;
 
     assign dmWstrb = is_store ? wstrb_raw : 4'b0000;
-    assign dmValid = instr_valid && ((is_load && ~load_pending) || is_store);
+    assign dmValid = ~hold_ext_i && instr_valid && ((is_load && ~load_pending) || is_store);
 
     wire dm_fire = dmValid && dmReady;
 
@@ -325,7 +331,7 @@ module sr_cpu
     wire load_resp     = load_pending && dmRvalid;
     wire load_done     = load_data_now || load_resp;
     wire store_done    = is_store && dm_fire;
-    wire exec_done     = instr_valid && ~is_load && ~is_store && ~pc_hold;
+    wire exec_done     = instr_valid && ~is_load && ~is_store && ~core_hold;
     wire commit        = exec_done || store_done || load_done;
 
     always @(*) begin
@@ -414,6 +420,7 @@ endmodule
 module sm_register_file
 (
     input         clk,
+    input         rst_n,
     input  [ 4:0] a0,
     input  [ 4:0] a1,
     input  [ 4:0] a2,
@@ -425,11 +432,17 @@ module sm_register_file
     input         we3
 );
     reg [31:0] rf [31:0];
+    integer i;
 
     assign rd0 = (a0 != 0) ? rf [a0] : 32'b0;
     assign rd1 = (a1 != 0) ? rf [a1] : 32'b0;
     assign rd2 = (a2 != 0) ? rf [a2] : 32'b0;
 
-    always @ (posedge clk)
-        if(we3) rf [a3] <= wd3;
+    always @ (posedge clk or negedge rst_n)
+        if(~rst_n)
+            for (i = 0; i < 32; i = i + 1)
+                rf[i] <= 32'b0;
+        else
+            if(we3) rf [a3] <= wd3;
+
 endmodule
