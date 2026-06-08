@@ -17,14 +17,14 @@ module sr_cpu
     input   [ 4:0]  regAddr,
     output  [31:0]  regData,
 
-    // Instruction memory / IOb-like read interface
+    // Instruction memory interface
     output  [31:0]  imAddr,
     output          imValid,
     input           imReady,
     input           imRvalid,
     input   [31:0]  imData,
 
-    // Data memory / IOb-like interface
+    // Data memory interface
     output  [31:0]  dmAddr,
     output  [31:0]  dmDataW,
     output  [ 3:0]  dmWstrb,
@@ -34,9 +34,7 @@ module sr_cpu
     input   [31:0]  dmDataR
 );
 
-    // ============================================================
     // Fetch state
-    // ============================================================
     reg  [31:0] pc;
     reg  [31:0] instr_reg;
     reg         instr_valid;
@@ -51,9 +49,7 @@ module sr_cpu
     wire im_fire = imValid & imReady;
     wire im_take = imRvalid & (im_pending | im_fire);
 
-    // ============================================================
     // Decode
-    // ============================================================
     wire [ 6:0] cmdOp;
     wire [ 4:0] rd;
     wire [ 2:0] cmdF3;
@@ -81,9 +77,7 @@ module sr_cpu
         .immJ       ( immJ    )
     );
 
-    // ============================================================
     // Register file
-    // ============================================================
     wire [31:0] rd0;
     wire [31:0] rd1;
     wire [31:0] rd2;
@@ -108,9 +102,7 @@ module sr_cpu
 
     assign regData = (regAddr != 0) ? rd0 : pc;
 
-    // ============================================================
     // ALU
-    // ============================================================
     wire        aluZero;
     wire        aluSrc1;
     wire [ 1:0] aluSrc2;
@@ -138,9 +130,7 @@ module sr_cpu
         .result     ( aluResult   )
     );
 
-    // ============================================================
     // Crypto
-    // ============================================================
     wire [20:0] cryptMode;
     wire [31:0] cryResult;
     wire        pc_hold;
@@ -182,9 +172,7 @@ module sr_cpu
         .rd                ( cryResult     )
     );
 
-    // ============================================================
     // Control
-    // ============================================================
     wire [ 1:0] pcSrc1;
     wire        pcSrc2;
     wire [ 2:0] wdSrc;
@@ -223,9 +211,7 @@ module sr_cpu
         .cryptMode  ( cryptMode     )
     );
 
-    // ============================================================
     // PC next
-    // ============================================================
     reg  [31:0] pcSrc1In;
     wire [31:0] pcSrc2In = pcSrc2 ? rd1 : pc;
     wire        is_jalr  = (pcSrc1 == `PC_SRC1_IMMI) && (pcSrc2 == `PC_SRC2_RD1);
@@ -242,9 +228,7 @@ module sr_cpu
         endcase
     end
 
-    // ============================================================
     // Data memory formatting
-    // ============================================================
     assign dmAddr = aluResult;
 
     wire [1:0] dm_byte_off = dmAddr[1:0];
@@ -284,9 +268,7 @@ module sr_cpu
 
     wire dm_fire = dmValid && dmReady;
 
-    // ============================================================
     // Data memory read extraction / sign extension
-    // ============================================================
     reg [31:0] dm_extracted;
     reg [31:0] dm_rdata_ext;
 
@@ -324,9 +306,7 @@ module sr_cpu
         end
     end
 
-    // ============================================================
     // Writeback / commit
-    // ============================================================
     wire load_data_now = is_load && dm_fire && dmRvalid;
     wire load_resp     = load_pending && dmRvalid;
     wire load_done     = load_data_now || load_resp;
@@ -347,9 +327,7 @@ module sr_cpu
 
     assign regWrite_rf = commit && regWrite_ctrl;
 
-    // ============================================================
     // Sequential control
-    // ============================================================
     always @(posedge clk or negedge rst_n) begin
         if (~rst_n) begin
             pc           <= 32'b0;
